@@ -120,9 +120,17 @@
       filter: blur(2.5px);
       transition: width 0.22s ease, opacity 0.22s ease;
     }
-    #cat-img {
+    /* Physics rig wrapper driven by JS spring-damper + stride weight shift */
+    #cat-rig {
       position: relative;
       z-index: 2;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      transform-origin: 50% 94%;
+      will-change: transform;
+    }
+    #cat-img {
       max-width: 196px;
       max-height: 148px;
       width: auto;
@@ -147,30 +155,6 @@
       max-height: 126px;
     }
 
-    /* Gentle organic micro-animations */
-    @keyframes breatheSit {
-      0%, 100% { transform: scaleY(1) scaleX(1) translateY(0px); }
-      50% { transform: scaleY(1.018) scaleX(0.992) translateY(-1px); }
-    }
-    @keyframes waveGentle {
-      0%, 100% { transform: rotate(0deg) scaleY(1); }
-      32% { transform: rotate(-1.8deg) scaleY(1.016); }
-      68% { transform: rotate(1.5deg) scaleY(1.008); }
-    }
-    @keyframes breatheSleep {
-      0%, 100% { transform: scaleY(1) scaleX(1); }
-      50% { transform: scaleY(1.032) scaleX(1.012); }
-    }
-    @keyframes happyBounce {
-      0%, 100% { transform: translateY(0) scale(1); }
-      35% { transform: translateY(-5px) scale(1.03); }
-      70% { transform: translateY(-2px) scale(1.01); }
-    }
-    .anim-sit { animation: breatheSit 3.4s ease-in-out infinite; }
-    .anim-wave { animation: waveGentle 1.6s ease-in-out infinite; }
-    .anim-sleep { animation: breatheSleep 4.2s ease-in-out infinite; }
-    .anim-happy { animation: happyBounce 0.42s ease-in-out 2; }
-
     /* Floating Zzz & Heart particles (cleanly above head!) */
     #fx-layer {
       position: absolute;
@@ -192,7 +176,7 @@
       100% { opacity: 0; transform: translate(8px, -42px) scale(1.14); }
     }
 
-    /* Subtle hover posture bar at bottom */
+    /* Subtle hover posture + sound bar at bottom */
     #mini-bar {
       position: absolute;
       bottom: 4px;
@@ -203,7 +187,7 @@
       gap: 3px;
       padding: 3px 6px;
       border-radius: 999px;
-      background: rgba(15, 23, 42, 0.78);
+      background: rgba(15, 23, 42, 0.80);
       border: 1px solid rgba(255, 255, 255, 0.18);
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
@@ -224,10 +208,21 @@
     }
     .m-btn:hover { background: rgba(255, 255, 255, 0.16); }
     .m-btn.active { background: rgba(251, 191, 36, 0.30); color: #fde68a; font-weight: 600; }
+    .m-sep {
+      width: 1px;
+      height: 11px;
+      background: rgba(255, 255, 255, 0.18);
+      margin: 0 1px;
+    }
+    .m-sound {
+      padding: 2px 6px;
+      font-size: 11.5px;
+    }
+    .m-sound.muted { opacity: 0.55; }
   </style>
 </head>
 <body>
-  <div id="stage" data-pose="sit" title="拖动可移动小猫 · 单击摸头 · 双击切换坐/走/趴">
+  <div id="stage" data-pose="sit" title="拖动可移动小猫 · 单击摸头听呼噜 · 双击切换坐/走/趴">
     <div id="bubble">
       <div id="bubble-text">喵~ 我来桌面陪你办公啦 🐾</div>
       <div id="bubble-actions">
@@ -240,13 +235,17 @@
 
     <div id="cat-wrap">
       <div id="ground-shadow"></div>
-      <img id="cat-img" class="anim-sit" src="./pet-sprites/sit_open.webp" alt="桌面小猫" draggable="false" />
+      <div id="cat-rig">
+        <img id="cat-img" src="./pet-sprites/sit_open.webp" alt="桌面小猫" draggable="false" />
+      </div>
     </div>
 
     <div id="mini-bar">
       <button class="m-btn" data-pose="sit" title="端坐看你">坐</button>
       <button class="m-btn" data-pose="walk" title="真猫步溜达">走</button>
-      <button class="m-btn" data-pose="sleep" title="趴下打盹（再点可换睡姿）">趴</button>
+      <button class="m-btn" data-pose="sleep" title="昼夜自动睡姿（再点可手动切换）">趴</button>
+      <span class="m-sep"></span>
+      <button id="btn-sound" class="m-btn m-sound" title="开关呼噜/提醒短喵音效">🔊</button>
     </div>
   </div>
 
@@ -256,10 +255,12 @@
     const bubbleText = document.getElementById("bubble-text");
     const btnConfirm = document.getElementById("btn-confirm");
     const btnView = document.getElementById("btn-view");
+    const btnSound = document.getElementById("btn-sound");
     const fxLayer = document.getElementById("fx-layer");
+    const catRig = document.getElementById("cat-rig");
     const catImg = document.getElementById("cat-img");
     const groundShadow = document.getElementById("ground-shadow");
-    const poseBtns = Array.from(document.querySelectorAll(".m-btn"));
+    const poseBtns = Array.from(document.querySelectorAll(".m-btn[data-pose]"));
 
     const SPRITES = {
       sitOpen: "./pet-sprites/sit_open.webp",
@@ -270,7 +271,7 @@
       walk: Array.from({ length: 30 }, (_, i) => `./pet-sprites/walk_${i}.webp`),
     };
 
-    // Preload all sprites into browser cache for silky zero-flicker transitions
+    // Preload all sprites for silky zero-flicker transitions
     [
       SPRITES.sitOpen,
       SPRITES.sitBlink,
@@ -283,25 +284,319 @@
       img.src = src;
     });
 
-    // --- State Machine: sit | walk | sleep + AI working | waiting ---
-    let manualPose = null;       // null = auto cycle
-    let autoPose = "sit";        // sit | walk | sleep
-    let sleepVariant = Math.random() < 0.5 ? "donut" : "sprawl"; // alternates between both sleeping poses!
-    let nextPoseAt = performance.now() + 14000;
-    let walkDir = 1;             // 1 = facing right, -1 = facing left
+    // =========================================================================
+    // 1. Zero-Asset Web Audio Feline Synthesizer (inspired by nekomu audio.js)
+    //    - Soft glottal pulse (1/n^1.48) + 3-formant feline vocal tract filter
+    //    - Purr (25-28Hz chest resonance on petting)
+    //    - Gentle Meow / Trill (on AI waiting alert & friendly greetings)
+    // =========================================================================
+    let soundEnabled = (() => {
+      try { return localStorage.getItem("catPetSound") !== "off"; } catch { return true; }
+    })();
+    let audioCtx = null;
+    let audioMaster = null;
+    let glottalWave = null;
+    let noiseBuf = null;
+    let lastVoiceAt = 0;
+
+    function updateSoundBtn() {
+      btnSound.textContent = soundEnabled ? "🔊" : "🔇";
+      btnSound.classList.toggle("muted", !soundEnabled);
+      btnSound.title = soundEnabled ? "音效已开启（点击静音）" : "音效已静音（点击开启）";
+    }
+    updateSoundBtn();
+
+    function ensureAudio() {
+      if (!soundEnabled) return null;
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!audioCtx) {
+        try {
+          audioCtx = new Ctx();
+          audioMaster = audioCtx.createGain();
+          audioMaster.gain.value = 0.26;
+          audioMaster.connect(audioCtx.destination);
+        } catch {
+          return null;
+        }
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+      return audioCtx;
+    }
+
+    function getGlottalWave(ctx) {
+      if (glottalWave && glottalWave._ctx === ctx) return glottalWave;
+      if (typeof ctx.createPeriodicWave !== "function") return null;
+      const harmonics = 20;
+      const real = new Float32Array(harmonics + 1);
+      const imag = new Float32Array(harmonics + 1);
+      for (let n = 1; n <= harmonics; n++) {
+        imag[n] = (n % 2 ? 1 : 0.82) / Math.pow(n, 1.48);
+      }
+      glottalWave = ctx.createPeriodicWave(real, imag, { disableNormalization: false });
+      glottalWave._ctx = ctx;
+      return glottalWave;
+    }
+
+    function makeGlottalOsc(ctx) {
+      const osc = ctx.createOscillator();
+      const w = getGlottalWave(ctx);
+      if (w) osc.setPeriodicWave(w);
+      else osc.type = "triangle";
+      return osc;
+    }
+
+    function getNoiseBuffer(ctx) {
+      if (noiseBuf && noiseBuf.sampleRate === ctx.sampleRate) return noiseBuf;
+      const len = Math.max(1, Math.floor(ctx.sampleRate * 0.35));
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      noiseBuf = buf;
+      return buf;
+    }
+
+    function formantBus(ctx, dest, f1a, f1b, f1c, f2a, f2b, f2c, q1, q2, now, dur, lpFreq = 5800) {
+      const input = ctx.createGain();
+      const f1 = ctx.createBiquadFilter();
+      f1.type = "bandpass";
+      f1.Q.value = q1;
+      f1.frequency.setValueAtTime(f1a, now);
+      f1.frequency.exponentialRampToValueAtTime(f1b, now + dur * 0.34);
+      f1.frequency.exponentialRampToValueAtTime(f1c, now + dur);
+
+      const f2 = ctx.createBiquadFilter();
+      f2.type = "bandpass";
+      f2.Q.value = q2;
+      f2.frequency.setValueAtTime(f2a, now);
+      f2.frequency.exponentialRampToValueAtTime(f2b, now + dur * 0.38);
+      f2.frequency.exponentialRampToValueAtTime(f2c, now + dur);
+
+      const g1 = ctx.createGain();
+      g1.gain.value = 0.82;
+      const g2 = ctx.createGain();
+      g2.gain.value = 0.36;
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.value = lpFreq;
+
+      input.connect(f1);
+      input.connect(f2);
+      f1.connect(g1);
+      f2.connect(g2);
+      g1.connect(lp);
+      g2.connect(lp);
+      lp.connect(dest);
+      return input;
+    }
+
+    // Sound 1: Cozy 26Hz chest-resonance purr (petting / cuddly mood)
+    function playPurr(dur = 0.85) {
+      const ctx = ensureAudio();
+      if (!ctx || !audioMaster) return;
+      const now = ctx.currentTime;
+      const pitch = 1.0 + (Math.random() - 0.5) * 0.08;
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(0.42, now + dur * 0.22);
+      env.gain.setValueAtTime(0.36, now + dur * 0.72);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      env.connect(audioMaster);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(210 * pitch, now);
+      lp.frequency.linearRampToValueAtTime(295 * pitch, now + dur * 0.45);
+      lp.frequency.linearRampToValueAtTime(185 * pitch, now + dur);
+      lp.Q.value = 2.0;
+      lp.connect(env);
+
+      const purrHz = 25.5 + Math.random() * 2.8;
+      const osc = ctx.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.value = purrHz;
+
+      const sub = ctx.createOscillator();
+      sub.type = "sine";
+      sub.frequency.value = purrHz * 0.5;
+      const subG = ctx.createGain();
+      subG.gain.value = 0.45;
+
+      // Soft breathy chest texture
+      const nSrc = ctx.createBufferSource();
+      nSrc.buffer = getNoiseBuffer(ctx);
+      nSrc.loop = true;
+      const nBp = ctx.createBiquadFilter();
+      nBp.type = "bandpass";
+      nBp.frequency.value = 180;
+      nBp.Q.value = 1.6;
+      const nG = ctx.createGain();
+      nG.gain.value = 0.14;
+
+      osc.connect(lp);
+      sub.connect(subG);
+      subG.connect(lp);
+      nSrc.connect(nBp);
+      nBp.connect(nG);
+      nG.connect(lp);
+
+      const stopAt = now + dur + 0.04;
+      osc.start(now);
+      sub.start(now);
+      nSrc.start(now);
+      osc.stop(stopAt);
+      sub.stop(stopAt);
+      nSrc.stop(stopAt);
+    }
+
+    // Sound 2: Gentle 3-formant feline meow / friendly mrrp (AI waiting alert)
+    function playMeow(kind = "meow") {
+      const ctx = ensureAudio();
+      if (!ctx || !audioMaster) return;
+      const nowMs = performance.now();
+      if (nowMs - lastVoiceAt < 900) return;
+      lastVoiceAt = nowMs;
+
+      const now = ctx.currentTime;
+      const pitch = 1.06 + (Math.random() - 0.5) * 0.08; // cute young golden tabby pitch
+      const dur = kind === "mrrp" ? 0.24 : 0.48;
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(kind === "mrrp" ? 0.42 : 0.52, now + dur * 0.18);
+      env.gain.linearRampToValueAtTime(kind === "mrrp" ? 0.30 : 0.44, now + dur * 0.56);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      env.connect(audioMaster);
+
+      const mouthLP = ctx.createBiquadFilter();
+      mouthLP.type = "lowpass";
+      mouthLP.frequency.setValueAtTime(1180 * pitch, now);
+      mouthLP.frequency.exponentialRampToValueAtTime(5200, now + dur * 0.26);
+      mouthLP.frequency.exponentialRampToValueAtTime(1950 * pitch, now + dur);
+      mouthLP.connect(env);
+
+      const bus = formantBus(
+        ctx,
+        mouthLP,
+        640 * pitch, 1280 * pitch, 680 * pitch,
+        2650 * pitch, 3750 * pitch, 2700 * pitch,
+        3.8, 4.6, now, dur, 5800
+      );
+
+      const osc1 = makeGlottalOsc(ctx);
+      const osc2 = ctx.createOscillator();
+      osc2.type = "sine";
+
+      if (kind === "mrrp") {
+        const f0 = 430 * pitch;
+        osc1.frequency.setValueAtTime(f0, now);
+        osc1.frequency.exponentialRampToValueAtTime(f0 * 1.54, now + dur * 0.85);
+        osc2.frequency.setValueAtTime(f0, now);
+        osc2.frequency.exponentialRampToValueAtTime(f0 * 1.54, now + dur * 0.85);
+      } else {
+        const fStart = (470 + Math.random() * 40) * pitch;
+        const fPeak = (720 + Math.random() * 75) * pitch;
+        const fEnd = (520 + Math.random() * 50) * pitch;
+        osc1.frequency.setValueAtTime(fStart, now);
+        osc1.frequency.exponentialRampToValueAtTime(fPeak, now + dur * 0.34);
+        osc1.frequency.exponentialRampToValueAtTime(fEnd, now + dur);
+        osc2.frequency.setValueAtTime(fStart, now);
+        osc2.frequency.exponentialRampToValueAtTime(fPeak, now + dur * 0.34);
+        osc2.frequency.exponentialRampToValueAtTime(fEnd, now + dur);
+      }
+
+      const g2 = ctx.createGain();
+      g2.gain.value = 0.32;
+      osc1.connect(bus);
+      osc2.connect(g2);
+      g2.connect(bus);
+
+      const stopAt = now + dur + 0.04;
+      osc1.start(now);
+      osc2.start(now);
+      osc1.stop(stopAt);
+      osc2.stop(stopAt);
+    }
+
+    btnSound.addEventListener("click", (e) => {
+      e.stopPropagation();
+      soundEnabled = !soundEnabled;
+      try { localStorage.setItem("catPetSound", soundEnabled ? "on" : "off"); } catch {}
+      updateSoundBtn();
+      if (soundEnabled) {
+        playMeow("mrrp");
+        showBubble("🔊 音效已开启（摸头呼噜 / 待确认轻喵）", false, 2000);
+      } else {
+        showBubble("🔇 已静音，安安静静陪你办公", false, 1800);
+      }
+    });
+
+    // =========================================================================
+    // 2. Circadian Day/Night Sleep Pose Selector (R20 Basking / R21 Night Curl)
+    // =========================================================================
+    function isNightTime() {
+      const h = new Date().getHours();
+      return h >= 19 || h < 7;
+    }
+
+    function pickCircadianSleepVariant() {
+      // Daytime (07:00-18:59): warm sun -> prefers sprawled belly-up nap (80%)
+      // Nighttime (19:00-06:59): cool evening -> curls up into cozy donut ball (85%)
+      if (isNightTime()) {
+        return Math.random() < 0.85 ? "donut" : "sprawl";
+      }
+      return Math.random() < 0.80 ? "sprawl" : "donut";
+    }
+
+    // =========================================================================
+    // 3. Needs-Driven Behavior State Machine + Spring-Damper Physics (nekomu)
+    // =========================================================================
+    const needs = {
+      sleep: isNightTime() ? 0.52 : 0.24,
+      curiosity: isNightTime() ? 0.22 : 0.44,
+      affection: 0.30,
+    };
+
+    let manualPose = null;
+    let autoPose = "sit";
+    let sleepVariant = pickCircadianSleepVariant();
+    let sleepManualOverride = false;
+    let nextDecisionAt = performance.now() + 14000;
+
+    let walkDir = 1;
     let walkFrame = 0;
     let lastWalkFrameAt = 0;
     let walkStepAccum = 0;
+    let walkVel = 0;          // smooth acceleration / deceleration inertia (px/s)
+    let turnPauseUntil = 0;   // brief natural weight-shift pause before turning
 
-    let aiMode = "idle";         // idle | working | waiting
+    let aiMode = "idle";      // idle | working | waiting
     let waitingCat = null;
+    let waitingSince = 0;
+    let waitingReminded = false;
     let workingNames = [];
+
     let petHappyUntil = 0;
+    let wakeStretchUntil = 0; // brief R02 stretch transition when waking from sleep!
     let bubbleTimer = null;
     let blinkTimer = null;
     let isBlinking = false;
     let lastZzzAt = 0;
     let lastRenderedPose = null;
+    let lastCircadianNight = isNightTime();
+
+    // Spring-damper physics state for pointer leaning-in (R09) & organic body weight
+    let pointerActive = false;
+    let pointerNormX = 0; // -1..1
+    let pointerNormY = 0; // -1..1
+    let leanX = 0, leanVX = 0;
+    let leanRot = 0, leanVRot = 0;
+    let scaleY = 1, velScaleY = 0;
+    let bobY = 0, velBobY = 0;
 
     function getActivePose() {
       if (aiMode === "waiting") return "waiting";
@@ -347,7 +642,7 @@
 
     function scheduleBlink() {
       clearTimeout(blinkTimer);
-      const delay = 2300 + Math.random() * 2700;
+      const delay = 2200 + Math.random() * 2800;
       blinkTimer = setTimeout(() => {
         if (getActivePose() !== "sit") return;
         isBlinking = true;
@@ -358,28 +653,31 @@
             catImg.src = SPRITES.sitOpen;
             scheduleBlink();
           }
-        }, 170);
+        }, 175);
       }, delay);
     }
 
     function applyPoseVisual(pose, force = false) {
       if (!force && pose === lastRenderedPose) return;
+      const prevPose = lastRenderedPose;
       lastRenderedPose = pose;
       stage.dataset.pose = pose;
       clearTimeout(blinkTimer);
       isBlinking = false;
 
-      catImg.classList.remove("anim-sit", "anim-wave", "anim-sleep", "anim-happy");
-      catImg.style.transform = "";
+      // R02: gentle wake-up stretch impulse when rising from a nap!
+      if (prevPose === "sleep" && pose !== "sleep") {
+        wakeStretchUntil = performance.now() + 720;
+        velScaleY += 0.35;
+      }
 
+      catImg.style.transform = "";
       if (pose === "sit") {
         catImg.src = SPRITES.sitOpen;
-        catImg.classList.add("anim-sit");
         groundShadow.style.width = "108px";
         scheduleBlink();
       } else if (pose === "waiting") {
         catImg.src = SPRITES.sitWave;
-        catImg.classList.add("anim-wave");
         groundShadow.style.width = "112px";
       } else if (pose === "walk") {
         catImg.src = SPRITES.walk[walkFrame % SPRITES.walk.length];
@@ -387,7 +685,6 @@
         groundShadow.style.width = "132px";
       } else if (pose === "sleep") {
         catImg.src = sleepVariant === "donut" ? SPRITES.sleepDonut : SPRITES.sleepSprawl;
-        catImg.classList.add("anim-sleep");
         groundShadow.style.width = sleepVariant === "donut" ? "148px" : "154px";
       }
       updatePoseButtons();
@@ -398,7 +695,8 @@
       const cur = manualPose || autoPose;
       const next = order[(order.indexOf(cur) + 1) % order.length];
       if (next === "sleep") {
-        sleepVariant = sleepVariant === "donut" ? "sprawl" : "donut";
+        sleepManualOverride = false;
+        sleepVariant = pickCircadianSleepVariant();
       }
       manualPose = next;
       autoPose = next;
@@ -406,14 +704,19 @@
       const labels = {
         sit: "端正坐好陪你看屏幕 👀",
         walk: "出去巡逻溜达一圈 🐾",
-        sleep: sleepVariant === "donut" ? "蜷成小团子打盹 Zzz" : "侧躺舒展晒肚皮 Zzz",
+        sleep: sleepVariant === "donut"
+          ? (isNightTime() ? "夜深降温啦，蜷成团子睡 Zzz" : "蜷成小团子打盹 Zzz")
+          : "白天暖洋洋，侧躺舒展晒肚皮 Zzz",
       };
       showBubble(labels[next], false, 2200);
     };
 
     window.__setPetWallBounce = function(dir) {
-      if (dir === 1 || dir === -1) {
+      if ((dir === 1 || dir === -1) && dir !== walkDir) {
+        // Brief natural deceleration & weight shift before turning around!
         walkDir = dir;
+        walkVel = 0;
+        turnPauseUntil = performance.now() + 210;
         if (getActivePose() === "walk") {
           catImg.style.transform = `scaleX(${walkDir})`;
         }
@@ -423,9 +726,10 @@
     poseBtns.forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
+        ensureAudio();
         const p = btn.dataset.pose;
         if (p === "sleep" && getActivePose() === "sleep") {
-          // Clicking "趴" while already sleeping toggles between donut & sprawl!
+          sleepManualOverride = true;
           sleepVariant = sleepVariant === "donut" ? "sprawl" : "donut";
           manualPose = "sleep";
           autoPose = "sleep";
@@ -434,7 +738,8 @@
           return;
         }
         if (p === "sleep") {
-          sleepVariant = sleepVariant === "donut" ? "sprawl" : "donut";
+          sleepManualOverride = false;
+          sleepVariant = pickCircadianSleepVariant();
         }
         manualPose = (manualPose === p) ? null : p;
         autoPose = p;
@@ -442,7 +747,9 @@
         const labels = {
           sit: "端坐陪你 👀",
           walk: "真猫步溜达中 🐾",
-          sleep: sleepVariant === "donut" ? "蜷缩团子打盹 Zzz" : "侧躺舒展打盹 Zzz",
+          sleep: sleepVariant === "donut"
+            ? (isNightTime() ? "夜晚自动蜷缩团子睡 Zzz" : "蜷缩团子打盹 Zzz")
+            : "白天自动侧躺舒展睡 Zzz",
         };
         showBubble(labels[p], false, 2000);
       });
@@ -450,13 +757,17 @@
 
     btnConfirm.addEventListener("click", async (e) => {
       e.stopPropagation();
+      ensureAudio();
       if (!waitingCat) return;
       const target = waitingCat;
       waitingCat = null;
+      waitingSince = 0;
+      waitingReminded = false;
       aiMode = workingNames.length ? "working" : "idle";
       bubble.classList.remove("waiting");
       showBubble(`✅ 已确认「${target.name}」啦！`, false, 2200);
       spawnFx("✨", "#34d399", 50, 32);
+      playMeow("mrrp");
       applyPoseVisual(getActivePose(), true);
       try {
         await fetch("/api/report", {
@@ -474,19 +785,28 @@
 
     btnView.addEventListener("click", (e) => {
       e.stopPropagation();
+      ensureAudio();
       if (waitingCat) {
         postNative({ type: "openCat", catId: waitingCat.id });
       }
     });
 
-    // --- Drag to move transparent native window + Click to pet + Double-click to switch pose ---
+    // --- Drag to move transparent native window + Pointer Lean-In + Click to Pet (Purr!) ---
     let isPointerDown = false;
     let didDrag = false;
     let downX = 0, downY = 0;
     let lastScreenX = 0, lastScreenY = 0;
 
+    stage.addEventListener("pointerenter", () => { pointerActive = true; });
+    stage.addEventListener("pointerleave", () => {
+      pointerActive = false;
+      pointerNormX = 0;
+      pointerNormY = 0;
+    });
+
     stage.addEventListener("pointerdown", (e) => {
       if (e.target.closest("#bubble, #mini-bar")) return;
+      ensureAudio();
       isPointerDown = true;
       didDrag = false;
       downX = e.screenX;
@@ -498,6 +818,11 @@
     });
 
     stage.addEventListener("pointermove", (e) => {
+      const rect = stage.getBoundingClientRect();
+      pointerActive = true;
+      pointerNormX = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1));
+      pointerNormY = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / Math.max(rect.height, 1)) * 2 - 1));
+
       if (!isPointerDown) return;
       const dx = e.screenX - lastScreenX;
       const dy = e.screenY - lastScreenY;
@@ -516,28 +841,31 @@
       isPointerDown = false;
       stage.classList.remove("dragging");
       if (!didDrag) {
-        petHappyUntil = performance.now() + 900;
+        // Petting the kitten -> satisfies affection, spawns hearts, soft 26Hz purr!
+        needs.affection = Math.max(0, needs.affection - 0.35);
+        petHappyUntil = performance.now() + 950;
+        velBobY -= 14;
+        velScaleY += 0.25;
         spawnFx("💛", "#fbbf24", 46, 36);
         spawnFx("🐾", "#fde68a", 56, 40);
+        playPurr(0.88);
+        if (Math.random() < 0.28) {
+          setTimeout(() => playMeow("mrrp"), 240);
+        }
+
         const pose = getActivePose();
         if (pose === "sit") {
           catImg.src = SPRITES.sitBlink;
-          catImg.classList.remove("anim-sit");
-          catImg.classList.add("anim-happy");
           setTimeout(() => {
-            if (getActivePose() === "sit") {
-              catImg.classList.remove("anim-happy");
-              catImg.classList.add("anim-sit");
-              if (!isBlinking) catImg.src = SPRITES.sitOpen;
-            }
-          }, 420);
+            if (getActivePose() === "sit" && !isBlinking) catImg.src = SPRITES.sitOpen;
+          }, 460);
         }
         if (aiMode !== "waiting") {
           const lines = [
             "呼噜呼噜~ 摸头最舒服啦 💛",
             "喵呜~ 今天也在陪你认真干活！",
             "记得喝口水歇一歇眼哦 🐾",
-            "需要我帮你盯着 AI 进度吗？",
+            "蹭蹭主人的手背～",
           ];
           showBubble(lines[Math.floor(Math.random() * lines.length)], false, 2400);
         }
@@ -569,13 +897,22 @@
             if (aiMode === "waiting" && wait) {
               const extra = (wait.lastChoices && wait.lastChoices.length) ? `（${wait.lastChoices.length}项待选）` : "";
               showBubble(`🙋 ${wait.name} 等你确认${extra}`, true, 0);
-              if (prevWaitId !== wait.id) spawnFx("❗", "#fbbf24", 50, 32);
+              if (prevWaitId !== wait.id) {
+                waitingSince = performance.now();
+                waitingReminded = false;
+                spawnFx("❗", "#fbbf24", 50, 32);
+                playMeow("meow");
+              }
             } else if (aiMode === "working") {
+              waitingSince = 0;
+              waitingReminded = false;
               bubble.classList.remove("waiting");
               if (prevMode !== "working") {
                 showBubble(`⚡ ${works.slice(0, 2).join("、")} 正在干活中~`, false, 3000);
               }
             } else {
+              waitingSince = 0;
+              waitingReminded = false;
               bubble.classList.remove("waiting");
               if (prevMode === "waiting") bubble.classList.remove("show");
             }
@@ -598,68 +935,164 @@
         showBubble("🙋 卷卷 等你确认（4项待选）", true, 0);
       } else if (demo === "sleep_donut") {
         manualPose = "sleep";
+        sleepManualOverride = true;
         sleepVariant = "donut";
       } else if (demo === "sleep_sprawl") {
         manualPose = "sleep";
+        sleepManualOverride = true;
         sleepVariant = "sprawl";
       } else if (demo === "walk" || demo === "sit") {
         manualPose = demo;
       }
     } else {
       connectHub();
-      showBubble("喵~ 写实真猫小伴来陪你办公啦 🐾", false, 3200);
+      showBubble("喵~ 我来主屏幕陪你办公啦 🐾", false, 3200);
     }
 
-    // --- Main Animation Loop (Real 15-fps Walk Gait + Native Stroll + Sleep Zzz) ---
+    // =========================================================================
+    // 4. Main Physics & Behavior Loop
+    // =========================================================================
+    function stepNeedsAndBehavior(now, dt) {
+      const night = isNightTime();
+      // Auto-adapt sleep pose when day turns to night (or morning arrives!)
+      if (night !== lastCircadianNight) {
+        lastCircadianNight = night;
+        if (!sleepManualOverride && getActivePose() === "sleep") {
+          sleepVariant = pickCircadianSleepVariant();
+          applyPoseVisual("sleep", true);
+        }
+      }
+
+      // Evolve internal feline needs (inspired by nekomu needs.js)
+      const pose = getActivePose();
+      needs.sleep = Math.max(0, Math.min(1, needs.sleep + dt * (pose === "sleep" ? -0.022 : (night ? 0.0095 : 0.0045))));
+      needs.curiosity = Math.max(0, Math.min(1, needs.curiosity + dt * (pose === "walk" ? -0.028 : (night ? 0.003 : 0.0075))));
+      needs.affection = Math.max(0, Math.min(1, needs.affection + dt * 0.0032));
+
+      // Gentle second meow reminder if AI has been waiting > 28s unanswered (R12)
+      if (!demo && aiMode === "waiting" && waitingSince > 0 && !waitingReminded && now - waitingSince > 28000) {
+        waitingReminded = true;
+        velBobY -= 12;
+        spawnFx("🐾", "#fbbf24", 50, 32);
+        playMeow("meow");
+      }
+
+      // Autonomous needs-driven state transitions when idle & not manually locked
+      if (!demo && !manualPose && aiMode === "idle" && now > nextDecisionAt) {
+        const scores = {
+          sleep: needs.sleep * (night ? 1.35 : 0.95) + Math.random() * 0.25,
+          walk: needs.curiosity * (night ? 0.65 : 1.15) + Math.random() * 0.25,
+          sit: (0.42 + needs.affection * 0.45) + Math.random() * 0.25,
+        };
+        // Avoid repeating same pose unless strongly driven
+        scores[autoPose] *= 0.62;
+        const best = Object.entries(scores).sort((a, b) => b[1] - a[1])[0][0];
+        autoPose = best;
+        if (autoPose === "sleep") {
+          sleepManualOverride = false;
+          sleepVariant = pickCircadianSleepVariant();
+        }
+        if (autoPose === "walk" && Math.random() < 0.5) walkDir *= -1;
+        nextDecisionAt = now + (autoPose === "walk" ? 9500 + Math.random() * 5500 : 15000 + Math.random() * 14000);
+        applyPoseVisual(getActivePose(), true);
+      }
+    }
+
     let lastTime = performance.now();
     function animate(now) {
       requestAnimationFrame(animate);
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
+      const t = now / 1000;
 
-      // Autonomous posture rhythm when idle & no manual lock
-      if (!demo && !manualPose && aiMode === "idle" && now > nextPoseAt) {
-        const choices = ["sit", "walk", "sleep"];
-        const others = choices.filter((c) => c !== autoPose);
-        autoPose = others[Math.floor(Math.random() * others.length)];
-        if (autoPose === "sleep") {
-          sleepVariant = Math.random() < 0.5 ? "donut" : "sprawl";
-        }
-        if (autoPose === "walk" && Math.random() < 0.5) walkDir *= -1;
-        nextPoseAt = now + (autoPose === "walk" ? 9000 + Math.random() * 6000 : 14000 + Math.random() * 12000);
-        applyPoseVisual(getActivePose(), true);
-      }
-
+      stepNeedsAndBehavior(now, dt);
       const pose = getActivePose();
       applyPoseVisual(pose);
 
-      if (pose === "walk") {
-        // Full 30-frame consecutive real cat gait (105ms relaxed stroll / 78ms brisk working trot)
-        const frameInterval = aiMode === "working" ? 78 : 105;
-        if (now - lastWalkFrameAt >= frameInterval) {
-          walkFrame = (walkFrame + 1) % SPRITES.walk.length;
-          catImg.src = SPRITES.walk[walkFrame];
-          catImg.style.transform = `scaleX(${walkDir})`;
-          lastWalkFrameAt = now;
+      // --- Spring-Damper Targets per Pose ---
+      let targetLeanX = 0;
+      let targetRot = 0;
+      let targetScaleY = 1.0;
+      let targetBobY = 0;
+
+      if (pose === "sit") {
+        // Gentle chest breathing + R09 leaning toward user's cursor!
+        targetScaleY = 1.0 + Math.sin(t * 1.9) * 0.015;
+        if (pointerActive && !isPointerDown) {
+          targetLeanX = pointerNormX * 6.5;
+          targetRot = pointerNormX * 3.2;
+          targetBobY = pointerNormY < 0 ? -1.5 : 0;
         }
-        // Sync window horizontal travel speed to actual paw stride length (zero treadmill sliding)
-        if (!isPointerDown && !demo) {
-          walkStepAccum += dt * (aiMode === "working" ? 84 : 62) * walkDir;
-          if (Math.abs(walkStepAccum) >= 1.0) {
-            const step = Math.trunc(walkStepAccum);
-            walkStepAccum -= step;
-            postNative({ type: "stroll", dx: step });
-          }
-        }
+      } else if (pose === "waiting") {
+        // Lively rhythmic paw-wave sway
+        targetRot = Math.sin(t * 3.8) * 2.1;
+        targetScaleY = 1.0 + Math.sin(t * 3.8) * 0.014;
       } else if (pose === "sleep") {
-        // Float Zzz cleanly ABOVE the kitten's head (right for donut, left for sprawl!)
+        // Slow deep belly-breathing (4.2s cycle)
+        targetScaleY = 1.0 + Math.sin(t * 1.5) * 0.028;
         if (now - lastZzzAt > 2100) {
           lastZzzAt = now;
           const headX = sleepVariant === "donut" ? (66 + Math.random() * 10) : (18 + Math.random() * 10);
           const headY = 38 + Math.random() * 6;
           spawnFx(Math.random() > 0.4 ? "z" : "Z", "#fde68a", headX, headY);
         }
+      } else if (pose === "walk") {
+        const isPausedTurn = now < turnPauseUntil;
+        const targetSpeed = isPausedTurn ? 0 : (aiMode === "working" ? 84 : 62);
+        // Smooth inertial acceleration/deceleration
+        walkVel += (targetSpeed - walkVel) * Math.min(1, dt * 6.5);
+
+        const speedRatio = Math.max(0.25, walkVel / 62);
+        const frameInterval = (aiMode === "working" ? 78 : 105) / Math.max(0.75, Math.min(1.2, speedRatio));
+        if (!isPausedTurn && now - lastWalkFrameAt >= frameInterval) {
+          walkFrame = (walkFrame + 1) % SPRITES.walk.length;
+          catImg.src = SPRITES.walk[walkFrame];
+          catImg.style.transform = `scaleX(${walkDir})`;
+          lastWalkFrameAt = now;
+        }
+
+        // Subtle shoulder-rise & stride weight-shift synced to the 6-frame gait cycle!
+        const gaitPhase = ((walkFrame % 6) / 6) * Math.PI * 2;
+        targetBobY = -Math.abs(Math.sin(gaitPhase)) * 2.2 * (walkVel / 62);
+        targetRot = Math.sin(gaitPhase) * 1.35 * walkDir * (walkVel / 62);
+
+        if (!isPointerDown && !demo && walkVel > 2) {
+          walkStepAccum += dt * walkVel * walkDir;
+          if (Math.abs(walkStepAccum) >= 1.0) {
+            const step = Math.trunc(walkStepAccum);
+            walkStepAccum -= step;
+            postNative({ type: "stroll", dx: step });
+          }
+        }
       }
+
+      // R02: Wake-up stretch curve (gentle upward elongation then settle)
+      if (now < wakeStretchUntil) {
+        const p = 1 - (wakeStretchUntil - now) / 720;
+        const stretch = Math.sin(p * Math.PI);
+        targetScaleY += stretch * 0.075;
+        targetBobY -= stretch * 3.5;
+      }
+
+      // Happy pet bounce
+      if (now < petHappyUntil) {
+        const hp = (petHappyUntil - now) / 950;
+        targetBobY -= Math.abs(Math.sin(hp * Math.PI * 3)) * 4.5 * hp;
+      }
+
+      // Integrate 2nd-order spring-damper physics (silky organic follow-through!)
+      const k = 42, d = 10.5;
+      leanVX += ((targetLeanX - leanX) * k - leanVX * d) * dt;
+      leanX += leanVX * dt;
+      leanVRot += ((targetRot - leanRot) * k - leanVRot * d) * dt;
+      leanRot += leanVRot * dt;
+      velScaleY += ((targetScaleY - scaleY) * 55 - velScaleY * 11) * dt;
+      scaleY += velScaleY * dt;
+      velBobY += ((targetBobY - bobY) * 65 - velBobY * 12) * dt;
+      bobY += velBobY * dt;
+
+      const scaleX = 1 + (1 - scaleY) * 0.35; // volume-preserving squash & stretch
+      catRig.style.transform = `translate3d(${leanX.toFixed(2)}px, ${bobY.toFixed(2)}px, 0) rotate(${leanRot.toFixed(2)}deg) scale(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)})`;
     }
 
     applyPoseVisual(getActivePose(), true);

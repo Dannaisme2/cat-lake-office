@@ -1,8 +1,8 @@
 {
-  "version": "1.4.3",
+  "version": "1.4.4",
   "appVersion": "1.4.0",
   "repo": "Dannaisme2/cat-lake-office",
   "branch": "main",
   "dmgUrl": "https://github.com/Dannaisme2/cat-lake-office/releases/latest/download/CatLakeOffice-macOS.dmg",
-  "notes": "同步迁移 GitHub 仓库地址至 Dannaisme2/cat-lake-office，确保后续线上热更新与安装包下载持续稳定"
+  "notes": "桌面小猫拟真升级：引入内在需求状态机 + 弹簧蹭手/步态惯性/睡醒伸懒腰物理微动、昼夜自动切睡姿（白天侧躺舒展 / 夜晚蜷缩团子）、零体积 Web Audio 摸头轻呼噜 & 待确认提醒短喵（支持一键静音）"
 }
