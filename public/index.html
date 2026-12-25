@@ -242,6 +242,11 @@
           <span id="live-conn-label" class="hidden sm:inline">接入</span>
         </button>
 
+        <button id="btn-custom-pet" title="上传自家猫咪照片，一键替换桌面陪伴小猫（自动去白底 + AI 生图提示词）" class="glass-pill rounded-xl px-2.5 py-2 text-xs font-medium hover:scale-105 transition cursor-pointer flex items-center gap-1">
+          <span>🐱</span>
+          <span class="hidden sm:inline">换桌宠猫</span>
+        </button>
+
         <button id="btn-bg-upload" title="导入你在 Gemini 新生成的白天/夜景底图" class="glass-pill rounded-xl px-2.5 py-2 text-xs font-medium hover:scale-105 transition cursor-pointer flex items-center gap-1">
           <span>🖼</span>
           <span class="hidden sm:inline">换底图</span>
@@ -557,6 +562,43 @@
               style="background: linear-gradient(135deg, #f3c88b 0%, #e5a967 100%);">🛶 下水开工</button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- MODAL: CUSTOM DESKTOP PET WORKSHOP (REPLACE WITH YOUR OWN CAT) -->
+    <div id="modal-custom-pet" class="hidden fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4" style="z-index:142;">
+      <div class="glass-pill rounded-3xl w-full max-w-xl max-h-[86vh] overflow-y-auto p-5 space-y-4 text-xs">
+        <div class="flex items-center justify-between border-b border-current/15 pb-3">
+          <div>
+            <h3 class="text-base font-semibold">🐱 换自己的桌面小猫（工坊）</h3>
+            <p class="opacity-75 mt-0.5">哪怕只传 1 张「端坐睁眼」也能直接用！支持透明 PNG 或纯白底图，自动抠图去白底、热更新不覆盖。</p>
+          </div>
+          <button id="btn-close-custom-pet" type="button" class="w-7 h-7 rounded-full bg-current/10 hover:bg-current/20 cursor-pointer">✕</button>
+        </div>
+
+        <label class="flex items-center justify-between rounded-2xl px-3.5 py-2.5 bg-black/10 border border-current/15 cursor-pointer">
+          <div>
+            <div class="font-semibold">✨ 上传时自动去除纯白背景</div>
+            <div class="text-[11px] opacity-70">把在 Gemini / 豆包生成的纯白底猫咪照片直接拖进来，自动抠成透明边缘（若已是透明 PNG/GIF 可关闭）</div>
+          </div>
+          <input id="chk-pet-rmbg" type="checkbox" checked class="w-4 h-4 accent-amber-400 cursor-pointer" />
+        </label>
+
+        <div id="custom-pet-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+
+        <div class="rounded-2xl p-3 bg-black/15 border border-current/15 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold">🎨 AI 生图提示词模板（发自家猫照片 + 粘贴即可）</span>
+            <button type="button" id="btn-copy-pet-prompt" class="px-2.5 py-1 rounded-lg bg-emerald-400/25 border border-emerald-300/40 font-semibold hover:bg-emerald-400/35 cursor-pointer">📋 复制提示词</button>
+          </div>
+          <div id="pet-prompt-tabs" class="flex flex-wrap gap-1.5"></div>
+          <textarea id="pet-ai-prompt" rows="3" readonly class="w-full rounded-xl p-2 bg-black/20 border border-current/10 font-mono text-[11px] leading-relaxed opacity-90 outline-none resize-none"></textarea>
+        </div>
+
+        <div class="flex items-center justify-between pt-2 border-t border-current/15">
+          <button type="button" id="btn-reset-custom-pet" class="px-3.5 py-2 rounded-xl bg-rose-500/20 border border-rose-400/35 text-rose-200 hover:bg-rose-500/30 font-semibold cursor-pointer">🔄 恢复默认金渐层</button>
+          <button type="button" id="btn-done-custom-pet" class="px-5 py-2 rounded-xl font-semibold text-amber-950 cursor-pointer" style="background: linear-gradient(135deg, #f3c88b 0%, #e5a967 100%);">完成</button>
+        </div>
       </div>
     </div>
 
@@ -2056,6 +2098,7 @@
         "cat-drawer",
         "drawer-edit-form",
         "modal-add-raft",
+        "modal-custom-pet",
         "modal-bg-upload",
         "modal-connect",
         "panel-schedule",
@@ -2073,6 +2116,7 @@
 
       window.__closeAllOverlays = function() {
         document.getElementById("modal-add-raft")?.classList.add("hidden");
+        document.getElementById("modal-custom-pet")?.classList.add("hidden");
         document.getElementById("modal-bg-upload")?.classList.add("hidden");
         document.getElementById("modal-connect")?.classList.add("hidden");
         document.getElementById("studio-title-edit")?.classList.add("hidden");
@@ -2835,6 +2879,253 @@
       playChime(659.25);
       showToast(`✏️ 名称已改为「${studioName}」`);
     });
+
+    // =========================================================================
+    // CUSTOM DESKTOP PET WORKSHOP (Replace desktop kitten with your own cat!)
+    // =========================================================================
+    (function initCustomPetWorkshop() {
+      const modal = document.getElementById("modal-custom-pet");
+      const btnOpen = document.getElementById("btn-custom-pet");
+      const btnClose = document.getElementById("btn-close-custom-pet");
+      const btnDone = document.getElementById("btn-done-custom-pet");
+      const btnReset = document.getElementById("btn-reset-custom-pet");
+      const chkRmbg = document.getElementById("chk-pet-rmbg");
+      const grid = document.getElementById("custom-pet-grid");
+      const promptTabs = document.getElementById("pet-prompt-tabs");
+      const promptBox = document.getElementById("pet-ai-prompt");
+      const btnCopyPrompt = document.getElementById("btn-copy-pet-prompt");
+      if (!modal || !btnOpen || !grid) return;
+
+      const SLOTS = [
+        { key: "sit_open", label: "端坐睁眼（核心）", def: "/pet-sprites/sit_open.webp", tip: "只传这一张也能用" },
+        { key: "sit_blink", label: "端坐眨眼（选填）", def: "/pet-sprites/sit_blink.webp", tip: "不传则复用端坐图" },
+        { key: "sit_wave", label: "举爪播报（选填）", def: "/pet-sprites/sit_wave.webp", tip: "待确认时举爪提醒" },
+        { key: "eat_1", label: "埋头干饭（选填）", def: "/pet-sprites/eat_1.webp", tip: "投喂与三餐饭点图" },
+        { key: "eat_2", label: "眯眼咀嚼（选填）", def: "/pet-sprites/eat_2.webp", tip: "干饭第二帧（可选）" },
+        { key: "sleep_donut", label: "夜晚蜷缩睡（选填）", def: "/pet-sprites/sleep_donut.webp", tip: "19:00-07:00 睡姿" },
+        { key: "sleep_sprawl", label: "白天侧躺睡（选填）", def: "/pet-sprites/sleep_sprawl.webp", tip: "07:00-19:00 睡姿" },
+        { key: "walk", label: "走路动图 GIF（选填）", def: "/pet-sprites/walk_0.webp", tip: "支持透明走路 GIF", accept: "image/gif,image/webp,image/png" },
+      ];
+
+      const PROMPTS = {
+        sit: {
+          title: "🐱 端坐睁眼",
+          text: "Photorealistic studio photo of the exact same cat from my photo sitting upright facing forward, looking gently at the camera, fluffy fur and paws clearly visible, isolated on a completely pure solid white background (#FFFFFF), soft even studio lighting, no floor line, no props, no text."
+        },
+        wave: {
+          title: "🙋 举爪播报",
+          text: "Exact same cat from my photo sitting upright in the same pose and scale, happily raising one front paw to wave hello with cute pink paw pads showing, isolated on a completely pure solid white background (#FFFFFF), soft even studio lighting, no floor line, no text."
+        },
+        eat: {
+          title: "🍚 埋头干饭",
+          text: "Photorealistic studio photo of the exact same cat from my photo crouching happily in front of a small pastel cream ceramic bowl filled with cat kibble, lowering its head to eat with eyes half-closed in delight, isolated on a completely pure solid white background (#FFFFFF), no floor line, no text."
+        },
+        sleep: {
+          title: "😴 打盹睡姿",
+          text: "Photorealistic studio photo of the exact same cat from my photo curled up peacefully asleep (or lying relaxed on its side), eyes gently closed, isolated on a completely pure solid white background (#FFFFFF), soft even lighting, no blanket or clutter, no text."
+        }
+      };
+
+      let customSlots = {};
+      let activePromptKey = "sit";
+
+      function renderPrompts() {
+        if (!promptTabs || !promptBox) return;
+        promptTabs.innerHTML = "";
+        Object.entries(PROMPTS).forEach(([k, item]) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = item.title;
+          b.className = k === activePromptKey
+            ? "px-2.5 py-1 rounded-lg bg-amber-300/85 text-amber-950 font-semibold cursor-pointer"
+            : "px-2.5 py-1 rounded-lg bg-current/10 hover:bg-current/20 cursor-pointer";
+          b.onclick = () => { activePromptKey = k; renderPrompts(); };
+          promptTabs.appendChild(b);
+        });
+        promptBox.value = PROMPTS[activePromptKey].text;
+      }
+
+      // Pure-browser flood-fill white background removal (zero Python/Pillow dependency!)
+      function removeWhiteBgToDataUrl(file) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = reject;
+          reader.onload = () => {
+            const rawUrl = reader.result;
+            // Keep animated GIFs intact without flattening to static canvas
+            if (!chkRmbg?.checked || file.type === "image/gif") {
+              resolve(rawUrl);
+              return;
+            }
+            const img = new Image();
+            img.onerror = () => resolve(rawUrl);
+            img.onload = () => {
+              const maxSide = 420;
+              const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+              const w = Math.max(1, Math.round(img.width * scale));
+              const h = Math.max(1, Math.round(img.height * scale));
+              const cvs = document.createElement("canvas");
+              cvs.width = w; cvs.height = h;
+              const ctx = cvs.getContext("2d");
+              ctx.drawImage(img, 0, 0, w, h);
+              const imgData = ctx.getImageData(0, 0, w, h);
+              const d = imgData.data;
+
+              const visited = new Uint8Array(w * h);
+              const bg = new Uint8Array(w * h);
+              const stack = [];
+              const isWhite = (idx) => {
+                const i = idx * 4;
+                if (d[i + 3] < 20) return true;
+                const r = d[i], g = d[i + 1], b = d[i + 2];
+                const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+                const sat = Math.max(r, g, b) - Math.min(r, g, b);
+                return (lum >= 228 && sat <= 22);
+              };
+              const seed = (x, y) => {
+                const idx = y * w + x;
+                if (!visited[idx] && isWhite(idx)) {
+                  visited[idx] = 1; bg[idx] = 1; stack.push(idx);
+                }
+              };
+              for (let x = 0; x < w; x++) { seed(x, 0); seed(x, h - 1); }
+              for (let y = 0; y < h; y++) { seed(0, y); seed(w - 1, y); }
+
+              while (stack.length) {
+                const idx = stack.pop();
+                const x = idx % w, y = (idx / w) | 0;
+                if (x > 0) seed(x - 1, y);
+                if (x < w - 1) seed(x + 1, y);
+                if (y > 0) seed(x, y - 1);
+                if (y < h - 1) seed(x, y + 1);
+              }
+
+              let minX = w, minY = h, maxX = 0, maxY = 0;
+              for (let idx = 0; idx < w * h; idx++) {
+                if (bg[idx]) {
+                  d[idx * 4 + 3] = 0;
+                } else if (d[idx * 4 + 3] > 30) {
+                  const x = idx % w, y = (idx / w) | 0;
+                  if (x < minX) minX = x;
+                  if (y < minY) minY = y;
+                  if (x > maxX) maxX = x;
+                  if (y > maxY) maxY = y;
+                }
+              }
+              ctx.putImageData(imgData, 0, 0);
+
+              if (maxX > minX && maxY > minY) {
+                const pad = 6;
+                const cx = Math.max(0, minX - pad);
+                const cy = Math.max(0, minY - pad);
+                const cw = Math.min(w - cx, maxX - minX + pad * 2);
+                const ch = Math.min(h - cy, maxY - minY + pad * 2);
+                const out = document.createElement("canvas");
+                out.width = cw; out.height = ch;
+                out.getContext("2d").drawImage(cvs, cx, cy, cw, ch, 0, 0, cw, ch);
+                resolve(out.toDataURL("image/png"));
+              } else {
+                resolve(cvs.toDataURL("image/png"));
+              }
+            };
+            img.src = rawUrl;
+          };
+          reader.readAsDataURL(file);
+        });
+      }
+
+      function renderSlots() {
+        grid.innerHTML = "";
+        SLOTS.forEach((slot) => {
+          const isCustom = Boolean(customSlots[slot.key]);
+          const thumbUrl = customSlots[slot.key] || slot.def;
+          const card = document.createElement("div");
+          card.className = "rounded-2xl p-2.5 bg-black/15 border border-current/15 flex items-center gap-3";
+          card.innerHTML = `
+            <div class="w-14 h-14 rounded-xl bg-black/20 flex items-center justify-center overflow-hidden shrink-0 border border-current/10">
+              <img src="${thumbUrl}" alt="${slot.label}" class="max-w-full max-h-full object-contain" />
+            </div>
+            <div class="flex-1 min-w-0">
+              <div class="font-semibold flex items-center gap-1.5">
+                <span class="truncate">${slot.label}</span>
+                ${isCustom ? '<span class="px-1.5 py-0.5 rounded bg-emerald-400/25 text-emerald-200 text-[10px]">已自定义</span>' : ''}
+              </div>
+              <div class="text-[11px] opacity-65 truncate mt-0.5">${slot.tip}</div>
+              <div class="flex items-center gap-1.5 mt-1.5">
+                <label class="px-2.5 py-1 rounded-lg bg-amber-300/85 text-amber-950 font-semibold cursor-pointer hover:brightness-105">
+                  上传替换
+                  <input type="file" accept="${slot.accept || 'image/*'}" class="hidden" />
+                </label>
+                ${isCustom ? '<button type="button" class="btn-slot-clear px-2 py-1 rounded-lg bg-current/10 hover:bg-current/20 cursor-pointer">还原</button>' : ''}
+              </div>
+            </div>
+          `;
+          const inp = card.querySelector("input[type=file]");
+          inp.addEventListener("change", async () => {
+            const file = inp.files?.[0];
+            if (!file) return;
+            try {
+              showToast(`✨ 正在处理「${slot.label}」…`);
+              const dataUrl = await removeWhiteBgToDataUrl(file);
+              const res = await fetch("/api/custom-pet/upload", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ slot: slot.key, dataUrl }),
+              });
+              const data = await res.json();
+              if (!data.ok) throw new Error(data.error || "上传失败");
+              customSlots = data.slots || {};
+              renderSlots();
+              showToast(`✅ 已更新桌面小猫「${slot.label}」，立即生效！`);
+            } catch (err) {
+              showToast(`❌ ${err.message || "上传失败"}`);
+            }
+          });
+          const clearBtn = card.querySelector(".btn-slot-clear");
+          clearBtn?.addEventListener("click", async () => {
+            const res = await fetch("/api/custom-pet/reset", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ slot: slot.key }),
+            });
+            const data = await res.json();
+            customSlots = data.slots || {};
+            renderSlots();
+            showToast(`🔄 已还原「${slot.label}」为默认金渐层`);
+          });
+          grid.appendChild(card);
+        });
+      }
+
+      async function openWorkshop() {
+        modal.classList.remove("hidden");
+        renderPrompts();
+        try {
+          const res = await fetch("/api/custom-pet", { cache: "no-store" });
+          const data = await res.json();
+          if (data.ok) customSlots = data.slots || {};
+        } catch {}
+        renderSlots();
+      }
+
+      btnOpen.addEventListener("click", openWorkshop);
+      btnClose?.addEventListener("click", () => modal.classList.add("hidden"));
+      btnDone?.addEventListener("click", () => modal.classList.add("hidden"));
+      btnCopyPrompt?.addEventListener("click", () => {
+        copyTextWithToast(promptBox.value, "📋 已复制提示词，发自家猫照片给 Gemini / 豆包即可生成同款纯白底图！");
+      });
+      btnReset?.addEventListener("click", async () => {
+        const res = await fetch("/api/custom-pet/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        const data = await res.json();
+        customSlots = data.slots || {};
+        renderSlots();
+        showToast("🔄 已全部恢复为默认金渐层小猫！");
+      });
+    })();
 
     applyStudioName(studioName, false);
     initAssets();

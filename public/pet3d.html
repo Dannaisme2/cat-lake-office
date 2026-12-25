@@ -154,6 +154,10 @@
       max-width: 186px;
       max-height: 126px;
     }
+    #stage[data-pose="eat"] #cat-img {
+      max-width: 196px;
+      max-height: 132px;
+    }
 
     /* Floating Zzz & Heart particles (cleanly above head!) */
     #fx-layer {
@@ -184,7 +188,7 @@
       transform: translateX(-50%);
       display: flex;
       align-items: center;
-      gap: 3px;
+      gap: 2px;
       padding: 3px 6px;
       border-radius: 999px;
       background: rgba(15, 23, 42, 0.80);
@@ -201,7 +205,7 @@
       background: transparent;
       color: #e2e8f0;
       font-size: 11px;
-      padding: 2px 7px;
+      padding: 2px 6px;
       border-radius: 999px;
       cursor: pointer;
       white-space: nowrap;
@@ -215,14 +219,14 @@
       margin: 0 1px;
     }
     .m-sound {
-      padding: 2px 6px;
+      padding: 2px 5px;
       font-size: 11.5px;
     }
     .m-sound.muted { opacity: 0.55; }
   </style>
 </head>
 <body>
-  <div id="stage" data-pose="sit" title="拖动可移动小猫 · 单击摸头听呼噜 · 双击切换坐/走/趴">
+  <div id="stage" data-pose="sit" title="拖动可移动小猫 · 单击摸头听呼噜 · 双击切换坐/走/趴/吃">
     <div id="bubble">
       <div id="bubble-text">喵~ 我来桌面陪你办公啦 🐾</div>
       <div id="bubble-actions">
@@ -244,6 +248,7 @@
       <button class="m-btn" data-pose="sit" title="端坐看你">坐</button>
       <button class="m-btn" data-pose="walk" title="真猫步溜达">走</button>
       <button class="m-btn" data-pose="sleep" title="昼夜自动睡姿（再点可手动切换）">趴</button>
+      <button class="m-btn" data-pose="eat" title="投喂小鱼干干饭">喂</button>
       <span class="m-sep"></span>
       <button id="btn-sound" class="m-btn m-sound" title="开关呼噜/提醒短喵音效">🔊</button>
     </div>
@@ -262,27 +267,60 @@
     const groundShadow = document.getElementById("ground-shadow");
     const poseBtns = Array.from(document.querySelectorAll(".m-btn[data-pose]"));
 
-    const SPRITES = {
+    const DEFAULT_SPRITES = {
       sitOpen: "./pet-sprites/sit_open.webp",
       sitBlink: "./pet-sprites/sit_blink.webp",
       sitWave: "./pet-sprites/sit_wave.webp",
       sleepDonut: "./pet-sprites/sleep_donut.webp",
       sleepSprawl: "./pet-sprites/sleep_sprawl.webp",
+      eat1: "./pet-sprites/eat_1.webp",
+      eat2: "./pet-sprites/eat_2.webp",
       walk: Array.from({ length: 30 }, (_, i) => `./pet-sprites/walk_${i}.webp`),
     };
+    const SPRITES = { ...DEFAULT_SPRITES, walk: [...DEFAULT_SPRITES.walk], customWalk: null };
 
-    // Preload all sprites for silky zero-flicker transitions
-    [
-      SPRITES.sitOpen,
-      SPRITES.sitBlink,
-      SPRITES.sitWave,
-      SPRITES.sleepDonut,
-      SPRITES.sleepSprawl,
-      ...SPRITES.walk,
-    ].forEach((src) => {
-      const img = new Image();
-      img.src = src;
-    });
+    function preloadSprites() {
+      [
+        SPRITES.sitOpen,
+        SPRITES.sitBlink,
+        SPRITES.sitWave,
+        SPRITES.sleepDonut,
+        SPRITES.sleepSprawl,
+        SPRITES.eat1,
+        SPRITES.eat2,
+        ...(SPRITES.customWalk ? [SPRITES.customWalk] : SPRITES.walk),
+      ].forEach((src) => {
+        const img = new Image();
+        img.src = src;
+      });
+    }
+
+    function applyCustomPetSlots(slots) {
+      const s = slots && typeof slots === "object" ? slots : {};
+      SPRITES.sitOpen = s.sit_open || DEFAULT_SPRITES.sitOpen;
+      SPRITES.sitBlink = s.sit_blink || s.sit_open || DEFAULT_SPRITES.sitBlink;
+      SPRITES.sitWave = s.sit_wave || s.sit_open || DEFAULT_SPRITES.sitWave;
+      SPRITES.sleepDonut = s.sleep_donut || s.sleep_sprawl || DEFAULT_SPRITES.sleepDonut;
+      SPRITES.sleepSprawl = s.sleep_sprawl || s.sleep_donut || DEFAULT_SPRITES.sleepSprawl;
+      SPRITES.eat1 = s.eat_1 || DEFAULT_SPRITES.eat1;
+      SPRITES.eat2 = s.eat_2 || s.eat_1 || DEFAULT_SPRITES.eat2;
+      SPRITES.customWalk = s.walk || null;
+      preloadSprites();
+    }
+
+    async function loadCustomPetSlots() {
+      try {
+        const res = await fetch("/api/custom-pet", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data && data.ok) {
+          applyCustomPetSlots(data.slots || {});
+          applyPoseVisual(getActivePose(), true);
+        }
+      } catch {}
+    }
+
+    preloadSprites();
 
     // =========================================================================
     // 1. Zero-Asset Web Audio Feline Synthesizer (inspired by nekomu audio.js)
@@ -522,6 +560,31 @@
       osc2.stop(stopAt);
     }
 
+    // Sound 3: Soft crispy kibble crunch while eating
+    function playCrunch() {
+      const ctx = ensureAudio();
+      if (!ctx || !audioMaster) return;
+      const now = ctx.currentTime;
+      for (let i = 0; i < 2; i++) {
+        const t0 = now + i * 0.095;
+        const src = ctx.createBufferSource();
+        src.buffer = getNoiseBuffer(ctx);
+        const bp = ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.value = 1850 + Math.random() * 650;
+        bp.Q.value = 2.4;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(0.14, t0 + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.068);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(audioMaster);
+        src.start(t0);
+        src.stop(t0 + 0.08);
+      }
+    }
+
     btnSound.addEventListener("click", (e) => {
       e.stopPropagation();
       soundEnabled = !soundEnabled;
@@ -559,6 +622,7 @@
       sleep: isNightTime() ? 0.52 : 0.24,
       curiosity: isNightTime() ? 0.22 : 0.44,
       affection: 0.30,
+      hunger: 0.28,
     };
 
     let manualPose = null;
@@ -574,6 +638,12 @@
     let walkVel = 0;          // smooth acceleration / deceleration inertia (px/s)
     let turnPauseUntil = 0;   // brief natural weight-shift pause before turning
 
+    let eatFrame = 0;
+    let lastEatFrameAt = 0;
+    let lastEatFxAt = 0;
+    let lastCrunchAt = 0;
+    let eatUntil = 0;
+
     let aiMode = "idle";      // idle | working | waiting
     let waitingCat = null;
     let waitingSince = 0;
@@ -588,6 +658,7 @@
     let lastZzzAt = 0;
     let lastRenderedPose = null;
     let lastCircadianNight = isNightTime();
+    let lastMealCheckAt = 0;
 
     // Spring-damper physics state for pointer leaning-in (R09) & organic body weight
     let pointerActive = false;
@@ -601,6 +672,7 @@
     function getActivePose() {
       if (aiMode === "waiting") return "waiting";
       if (manualPose) return manualPose;
+      if (eatUntil > performance.now()) return "eat";
       if (aiMode === "working") return "walk";
       return autoPose;
     }
@@ -680,35 +752,44 @@
         catImg.src = SPRITES.sitWave;
         groundShadow.style.width = "112px";
       } else if (pose === "walk") {
-        catImg.src = SPRITES.walk[walkFrame % SPRITES.walk.length];
+        catImg.src = SPRITES.customWalk || SPRITES.walk[walkFrame % SPRITES.walk.length];
         catImg.style.transform = `scaleX(${walkDir})`;
         groundShadow.style.width = "132px";
       } else if (pose === "sleep") {
         catImg.src = sleepVariant === "donut" ? SPRITES.sleepDonut : SPRITES.sleepSprawl;
         groundShadow.style.width = sleepVariant === "donut" ? "148px" : "154px";
+      } else if (pose === "eat") {
+        catImg.src = eatFrame % 2 === 0 ? SPRITES.eat1 : SPRITES.eat2;
+        groundShadow.style.width = "162px";
       }
       updatePoseButtons();
     }
 
     window.__cyclePetPose = function() {
-      const order = ["sit", "walk", "sleep"];
+      const order = ["sit", "walk", "sleep", "eat"];
       const cur = manualPose || autoPose;
       const next = order[(order.indexOf(cur) + 1) % order.length];
       if (next === "sleep") {
         sleepManualOverride = false;
         sleepVariant = pickCircadianSleepVariant();
       }
+      eatUntil = next === "eat" ? performance.now() + 45000 : 0;
       manualPose = next;
       autoPose = next;
       applyPoseVisual(getActivePose(), true);
+      if (next === "eat") {
+        playMeow("mrrp");
+        spawnFx("🐟", "#fbbf24", 44, 38);
+      }
       const labels = {
         sit: "端正坐好陪你看屏幕 👀",
         walk: "出去巡逻溜达一圈 🐾",
         sleep: sleepVariant === "donut"
           ? (isNightTime() ? "夜深降温啦，蜷成团子睡 Zzz" : "蜷成小团子打盹 Zzz")
           : "白天暖洋洋，侧躺舒展晒肚皮 Zzz",
+        eat: "🐟 埋头干饭中，咔哧咔哧真香～",
       };
-      showBubble(labels[next], false, 2200);
+      showBubble(labels[next], false, 2400);
     };
 
     window.__setPetWallBounce = function(dir) {
@@ -737,10 +818,31 @@
           showBubble(sleepVariant === "donut" ? "换个蜷缩团子睡姿 Zzz" : "换个侧躺舒展睡姿 Zzz", false, 1800);
           return;
         }
+        if (p === "eat") {
+          if (getActivePose() === "eat") {
+            eatUntil = 0;
+            manualPose = null;
+            autoPose = "sit";
+            applyPoseVisual("sit", true);
+            showBubble("吃饱饱啦，擦擦嘴继续陪你 🐾", false, 2000);
+            return;
+          }
+          manualPose = null;
+          eatUntil = performance.now() + 36000;
+          needs.hunger = Math.max(0, needs.hunger - 0.55);
+          playMeow("mrrp");
+          setTimeout(() => playCrunch(), 320);
+          spawnFx("🐟", "#fbbf24", 42, 38);
+          spawnFx("💛", "#fde68a", 58, 36);
+          applyPoseVisual("eat", true);
+          showBubble("🐟 谢谢主人投喂！埋头干饭中～", false, 2600);
+          return;
+        }
         if (p === "sleep") {
           sleepManualOverride = false;
           sleepVariant = pickCircadianSleepVariant();
         }
+        eatUntil = 0;
         manualPose = (manualPose === p) ? null : p;
         autoPose = p;
         applyPoseVisual(getActivePose(), true);
@@ -922,10 +1024,20 @@
         es.addEventListener("updated", () => {
           setTimeout(() => location.reload(), 900);
         });
+        es.addEventListener("petUpdated", (ev) => {
+          try {
+            const d = JSON.parse(ev.data || "{}");
+            applyCustomPetSlots(d.slots || {});
+            applyPoseVisual(getActivePose(), true);
+            showBubble("🐾 已换上你的专属小猫啦！", false, 2600);
+          } catch {
+            loadCustomPetSlots();
+          }
+        });
       } catch {}
     }
 
-    // Support URL preview query params (?demo=waiting|sit|walk|sleep_donut|sleep_sprawl)
+    // Support URL preview query params (?demo=waiting|sit|walk|eat|sleep_donut|sleep_sprawl)
     const qs = new URLSearchParams(location.search);
     const demo = qs.get("demo");
     if (demo) {
@@ -941,10 +1053,14 @@
         manualPose = "sleep";
         sleepManualOverride = true;
         sleepVariant = "sprawl";
+      } else if (demo === "eat") {
+        manualPose = "eat";
+        showBubble("🐟 饭点到啦～埋头干饭中！", false, 0);
       } else if (demo === "walk" || demo === "sit") {
         manualPose = demo;
       }
     } else {
+      loadCustomPetSlots();
       connectHub();
       showBubble("喵~ 我来主屏幕陪你办公啦 🐾", false, 3200);
     }
@@ -952,7 +1068,39 @@
     // =========================================================================
     // 4. Main Physics & Behavior Loop
     // =========================================================================
+    function checkMealTimeReminder(now) {
+      if (demo || aiMode === "waiting" || now - lastMealCheckAt < 30000) return;
+      lastMealCheckAt = now;
+      const d = new Date();
+      const mins = d.getHours() * 60 + d.getMinutes();
+      const dayKey = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+      const meals = [
+        { id: "breakfast", start: 8 * 60 + 25, end: 9 * 60, label: "早饭" },
+        { id: "lunch", start: 11 * 60 + 55, end: 12 * 60 + 35, label: "午饭" },
+        { id: "dinner", start: 18 * 60 + 25, end: 19 * 60 + 10, label: "晚饭" },
+      ];
+      for (const m of meals) {
+        if (mins >= m.start && mins <= m.end) {
+          const storageKey = `catPetMeal_${dayKey}_${m.id}`;
+          try {
+            if (localStorage.getItem(storageKey)) continue;
+            localStorage.setItem(storageKey, "1");
+          } catch {}
+          manualPose = null;
+          eatUntil = now + 90000;
+          needs.hunger = 0.1;
+          playMeow("mrrp");
+          spawnFx("🐟", "#fbbf24", 44, 38);
+          showBubble(`🐟 ${m.label}时间到啦～本喵先干饭，主人也记得按时吃饭哦！`, false, 6500);
+          applyPoseVisual("eat", true);
+          break;
+        }
+      }
+    }
+
     function stepNeedsAndBehavior(now, dt) {
+      checkMealTimeReminder(now);
+
       const night = isNightTime();
       // Auto-adapt sleep pose when day turns to night (or morning arrives!)
       if (night !== lastCircadianNight) {
@@ -968,6 +1116,7 @@
       needs.sleep = Math.max(0, Math.min(1, needs.sleep + dt * (pose === "sleep" ? -0.022 : (night ? 0.0095 : 0.0045))));
       needs.curiosity = Math.max(0, Math.min(1, needs.curiosity + dt * (pose === "walk" ? -0.028 : (night ? 0.003 : 0.0075))));
       needs.affection = Math.max(0, Math.min(1, needs.affection + dt * 0.0032));
+      needs.hunger = Math.max(0, Math.min(1, needs.hunger + dt * (pose === "eat" ? -0.035 : 0.0022)));
 
       // Gentle second meow reminder if AI has been waiting > 28s unanswered (R12)
       if (!demo && aiMode === "waiting" && waitingSince > 0 && !waitingReminded && now - waitingSince > 28000) {
@@ -978,19 +1127,22 @@
       }
 
       // Autonomous needs-driven state transitions when idle & not manually locked
-      if (!demo && !manualPose && aiMode === "idle" && now > nextDecisionAt) {
+      if (!demo && !manualPose && eatUntil <= now && aiMode === "idle" && now > nextDecisionAt) {
         const scores = {
           sleep: needs.sleep * (night ? 1.35 : 0.95) + Math.random() * 0.25,
           walk: needs.curiosity * (night ? 0.65 : 1.15) + Math.random() * 0.25,
           sit: (0.42 + needs.affection * 0.45) + Math.random() * 0.25,
+          eat: needs.hunger > 0.72 ? (needs.hunger * 1.15 + Math.random() * 0.2) : 0.05,
         };
-        // Avoid repeating same pose unless strongly driven
         scores[autoPose] *= 0.62;
         const best = Object.entries(scores).sort((a, b) => b[1] - a[1])[0][0];
         autoPose = best;
         if (autoPose === "sleep") {
           sleepManualOverride = false;
           sleepVariant = pickCircadianSleepVariant();
+        }
+        if (autoPose === "eat") {
+          eatUntil = now + 26000;
         }
         if (autoPose === "walk" && Math.random() < 0.5) walkDir *= -1;
         nextDecisionAt = now + (autoPose === "walk" ? 9500 + Math.random() * 5500 : 15000 + Math.random() * 14000);
@@ -1036,6 +1188,24 @@
           const headY = 38 + Math.random() * 6;
           spawnFx(Math.random() > 0.4 ? "z" : "Z", "#fde68a", headX, headY);
         }
+      } else if (pose === "eat") {
+        // 2-frame bite -> happy eyes-closed chew loop + gentle rhythmic head bob & soft crunch!
+        if (now - lastEatFrameAt >= 560) {
+          eatFrame = (eatFrame + 1) % 2;
+          catImg.src = eatFrame === 0 ? SPRITES.eat1 : SPRITES.eat2;
+          lastEatFrameAt = now;
+          if (eatFrame === 1 && now - lastCrunchAt > 1400) {
+            lastCrunchAt = now;
+            playCrunch();
+          }
+        }
+        targetScaleY = 1.0 + Math.sin(t * 5.6) * 0.014;
+        targetBobY = Math.sin(t * 5.6) * 1.1;
+        targetRot = Math.sin(t * 2.8) * 0.8;
+        if (now - lastEatFxAt > 2600) {
+          lastEatFxAt = now;
+          spawnFx(Math.random() > 0.45 ? "🐟" : "✨", "#fde68a", 28 + Math.random() * 18, 38);
+        }
       } else if (pose === "walk") {
         const isPausedTurn = now < turnPauseUntil;
         const targetSpeed = isPausedTurn ? 0 : (aiMode === "working" ? 84 : 62);
@@ -1046,7 +1216,7 @@
         const frameInterval = (aiMode === "working" ? 78 : 105) / Math.max(0.75, Math.min(1.2, speedRatio));
         if (!isPausedTurn && now - lastWalkFrameAt >= frameInterval) {
           walkFrame = (walkFrame + 1) % SPRITES.walk.length;
-          catImg.src = SPRITES.walk[walkFrame];
+          catImg.src = SPRITES.customWalk || SPRITES.walk[walkFrame];
           catImg.style.transform = `scaleX(${walkDir})`;
           lastWalkFrameAt = now;
         }

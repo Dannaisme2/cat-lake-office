@@ -1,8 +1,8 @@
 {
-  "version": "1.4.4",
+  "version": "1.5.0",
   "appVersion": "1.4.0",
   "repo": "Dannaisme2/cat-lake-office",
   "branch": "main",
   "dmgUrl": "https://github.com/Dannaisme2/cat-lake-office/releases/latest/download/CatLakeOffice-macOS.dmg",
-  "notes": "桌面小猫拟真升级：引入内在需求状态机 + 弹簧蹭手/步态惯性/睡醒伸懒腰物理微动、昼夜自动切睡姿（白天侧躺舒展 / 夜晚蜷缩团子）、零体积 Web Audio 摸头轻呼噜 & 待确认提醒短喵（支持一键静音）"
+  "notes": "重磅更新：1) 新增桌面小猫「🍚 干饭 / 投喂」状态（两帧无缝咬粮+眯眼咀嚼、咔哧轻音效、悬停一键「喂」与早/午/晚三餐饭点提醒）；2) 新增「🐱 换桌宠猫」自定义工坊（支持上传自家猫照片、自动抠除纯白底、内置 AI 生图提示词模板，热更新永不覆盖）"
 }

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import queue
@@ -33,6 +34,8 @@ from urllib.parse import parse_qs, urlparse
 BASE_DIR = Path(__file__).resolve().parent
 PUBLIC_DIR = BASE_DIR / "public"
 DATA_DIR = BASE_DIR / "data"
+CUSTOM_PET_DIR = DATA_DIR / "custom-pet"
+CUSTOM_PET_SLOTS = ("sit_open", "sit_blink", "sit_wave", "sleep_donut", "sleep_sprawl", "eat_1", "eat_2", "walk")
 STATE_FILE = DATA_DIR / "state.json"
 CONFIG_FILE = DATA_DIR / "config.json"
 VERSION_FILE = BASE_DIR / "version.json"
@@ -469,6 +472,68 @@ def apply_online_update(hub: "OfficeHub") -> dict:
         return {"ok": False, "error": f"线上更新失败：{exc}"}
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def list_custom_pet_slots() -> dict:
+    slots: dict[str, str] = {}
+    if not CUSTOM_PET_DIR.is_dir():
+        return slots
+    for slot in CUSTOM_PET_SLOTS:
+        for ext in (".webp", ".png", ".gif", ".jpg", ".jpeg"):
+            p = CUSTOM_PET_DIR / f"{slot}{ext}"
+            if p.is_file():
+                mtime = int(p.stat().st_mtime)
+                slots[slot] = f"/custom-pet/{p.name}?t={mtime}"
+                break
+    return slots
+
+
+def save_custom_pet_slot(slot: str, data_url: str) -> dict:
+    if slot not in CUSTOM_PET_SLOTS:
+        return {"ok": False, "error": f"不支持的槽位：{slot}"}
+    if not data_url.startswith("data:image/") or ";base64," not in data_url:
+        return {"ok": False, "error": "请上传有效的图片文件（PNG / WebP / JPG / GIF）"}
+    header, b64 = data_url.split(";base64,", 1)
+    mime = header[len("data:"):].lower()
+    ext_map = {
+        "image/webp": ".webp",
+        "image/png": ".png",
+        "image/gif": ".gif",
+        "image/jpeg": ".jpg",
+        "image/jpg": ".jpg",
+    }
+    ext = ext_map.get(mime, ".png")
+    try:
+        raw = base64.b64decode(b64)
+    except Exception:
+        return {"ok": False, "error": "图片解码失败"}
+    if len(raw) > 12 * 1024 * 1024:
+        return {"ok": False, "error": "图片不能超过 12 MB"}
+    CUSTOM_PET_DIR.mkdir(parents=True, exist_ok=True)
+    for old_ext in (".webp", ".png", ".gif", ".jpg", ".jpeg"):
+        old_p = CUSTOM_PET_DIR / f"{slot}{old_ext}"
+        if old_p.exists():
+            try:
+                old_p.unlink()
+            except OSError:
+                pass
+    dst = CUSTOM_PET_DIR / f"{slot}{ext}"
+    dst.write_bytes(raw)
+    return {"ok": True, "slot": slot, "url": f"/custom-pet/{dst.name}?t={int(time.time())}", "slots": list_custom_pet_slots()}
+
+
+def reset_custom_pet_slots(slot: str | None = None) -> dict:
+    if CUSTOM_PET_DIR.is_dir():
+        targets = (slot,) if (slot and slot in CUSTOM_PET_SLOTS) else CUSTOM_PET_SLOTS
+        for s in targets:
+            for ext in (".webp", ".png", ".gif", ".jpg", ".jpeg"):
+                p = CUSTOM_PET_DIR / f"{s}{ext}"
+                if p.exists():
+                    try:
+                        p.unlink()
+                    except OSError:
+                        pass
+    return {"ok": True, "slots": list_custom_pet_slots()}
 
 
 CHAT_ID_QUERY_KEYS = ("conversation_id", "chat_id", "thread_id", "bot_id", "conv_id", "id")
@@ -1273,6 +1338,27 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(check_online_update())
             return
 
+        if path == "/api/custom-pet":
+            self._send_json({"ok": True, "slots": list_custom_pet_slots()})
+            return
+
+        if path.startswith("/custom-pet/"):
+            rel_pet = path[len("/custom-pet/"):].lstrip("/")
+            pet_path = (CUSTOM_PET_DIR / rel_pet).resolve()
+            if not str(pet_path).startswith(str(CUSTOM_PET_DIR.resolve())) or not pet_path.is_file():
+                self._send_json({"ok": False, "error": "Not found"}, status=404)
+                return
+            data = pet_path.read_bytes()
+            mime = MIME_TYPES.get(pet_path.suffix.lower(), "application/octet-stream")
+            self.send_response(HTTPStatus.OK)
+            self._send_cors_headers()
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
         if path == "/api/dispatch/poll":
             from urllib.parse import parse_qs
             q = parse_qs(parsed.query or "")
@@ -1367,6 +1453,22 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/update/apply":
             res = apply_online_update(HUB)
             self._send_json(res, status=200 if res.get("ok") else 500)
+            return
+
+        if path == "/api/custom-pet/upload":
+            slot = str(body.get("slot") or "").strip() if isinstance(body, dict) else ""
+            data_url = str(body.get("dataUrl") or "").strip() if isinstance(body, dict) else ""
+            res = save_custom_pet_slot(slot, data_url)
+            if res.get("ok"):
+                HUB.broadcast("petUpdated", {"slots": list_custom_pet_slots()})
+            self._send_json(res, status=200 if res.get("ok") else 400)
+            return
+
+        if path == "/api/custom-pet/reset":
+            slot = str(body.get("slot") or "").strip() if isinstance(body, dict) else ""
+            res = reset_custom_pet_slots(slot or None)
+            HUB.broadcast("petUpdated", {"slots": list_custom_pet_slots()})
+            self._send_json(res)
             return
 
         if path == "/api/shutdown":
